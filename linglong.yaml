@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 UnionTech Software Technology Co., Ltd.
+#
+# SPDX-License-Identifier: LGPL-3.0-or-later
+
+version: "1"
+
+package:
+  id: cn.org.linyaps.qemu
+  name: qemu-vm
+  version: 8.2.2.0
+  kind: app
+  description: |
+    QEMU/KVM 虚拟机启动器，运行在如意玲珑沙箱内。
+    需要 device passthru 才能拿到 /dev/kvm 硬件加速。
+
+# files/bin 会被加进容器 PATH，直接写命令名即可
+command:
+  - qemu-launch
+
+base: org.deepin.base/25.2.2
+
+sources:
+  # 开箱即用 demo：把 Alpine virt ISO 一起打进应用
+  - kind: file
+    url: https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.22/releases/x86_64/alpine-virt-3.22.8-x86_64.iso
+    digest: 93ccf2243ee4fc19c78063774f92ff3d328390bae76bda5bfeaf42db46ce5059
+    name: alpine-virt.iso
+
+buildext:
+  apt:
+    # 只用 build_depends：apt 把 qemu 装进构建容器，供 build 脚本挑文件，
+    # 不会像 depends 那样把整个依赖闭包（含 Recommends 的 GTK/SPICE/ceph/flite）
+    # 一股脑收进产物。
+    build_depends:
+      - qemu-system-x86
+      - qemu-utils
+      - ovmf
+
+build: |
+  set -e
+  mkdir -p "$PREFIX/bin" "$PREFIX/share" "$PREFIX/lib/x86_64-linux-gnu"
+
+  install -m 0755 /usr/bin/qemu-system-x86_64 /usr/bin/qemu-img "$PREFIX/bin/"
+
+  # qemu 的数据文件（BIOS/keymaps/固件）统一放进 datadir，启动器用 -L 指向这里
+  cp -a /usr/share/qemu "$PREFIX/share/"
+  if [ -d /usr/share/seabios ]; then
+      find /usr/share/seabios -maxdepth 1 -type f \( -name '*.bin' -o -name '*.aml' \) \
+          -exec cp -f {} "$PREFIX/share/qemu/" \;
+  fi
+  if [ -d /usr/lib/ipxe/qemu ]; then
+      cp -a /usr/lib/ipxe/qemu/. "$PREFIX/share/qemu/"
+  fi
+  if [ -f /usr/share/OVMF/OVMF_CODE_4M.fd ]; then
+      mkdir -p "$PREFIX/share/OVMF"
+      cp -a /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd \
+          "$PREFIX/share/OVMF/"
+  fi
+
+  # 只收这两个二进制的依赖闭包；glibc/loader 让 base 提供，避免重复
+  for f in $(ldd "$PREFIX/bin/qemu-system-x86_64" "$PREFIX/bin/qemu-img" |
+      awk '/=> \// {print $3}' | sort -u); do
+      case "$(basename "$f")" in
+          libc.so.6|libm.so.6|libpthread.so.0|libdl.so.2|librt.so.1|libresolv.so.2|ld-linux-x86-64.so.2) continue ;;
+      esac
+      cp -L "$f" "$PREFIX/lib/x86_64-linux-gnu/"
+  done
+
+  # GTK 显示后端：ui-gtk 模块 + base 里唯一缺的 libvte（串口控制台控件）
+  # ui-gtk 依赖 ui-opengl 里的符号，两个模块必须一起带
+  install -D -m 0644 /usr/lib/x86_64-linux-gnu/qemu/ui-gtk.so \
+      "$PREFIX/lib/x86_64-linux-gnu/qemu/ui-gtk.so"
+  install -D -m 0644 /usr/lib/x86_64-linux-gnu/qemu/ui-opengl.so \
+      "$PREFIX/lib/x86_64-linux-gnu/qemu/ui-opengl.so"
+  if [ -e /usr/lib/x86_64-linux-gnu/libvte-2.91.so.0 ]; then
+      cp -L /usr/lib/x86_64-linux-gnu/libvte-2.91.so.0 "$PREFIX/lib/x86_64-linux-gnu/"
+  fi
+
+  # 内置 demo ISO（sources 已下载到 /project/linglong/sources）
+  install -D -m 0644 /project/linglong/sources/alpine-virt.iso \
+      "$PREFIX/share/iso/alpine-virt.iso"
+
+  install -m 0755 /project/files/bin/qemu-launch "$PREFIX/bin/qemu-launch"

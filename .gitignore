@@ -1,0 +1,7 @@
+# ll-builder 构建缓存（apt lists + overlay，几百 MB 到 1GB）
+linglong/
+
+# 构建产物
+*.layer
+*.uab
+*.uabx

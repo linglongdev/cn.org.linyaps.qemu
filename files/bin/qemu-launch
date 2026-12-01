@@ -1,0 +1,221 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# QEMU launcher that runs a virtual machine inside the Linglong sandbox.
+#
+# The sandbox only exposes /dev/kvm when the runtime enables device passthru:
+#     ll-cli run --device-mode passthru org.example.qemu
+# or a runtime config containing {"device_mode": ["passthru"]}.
+# Without it this script falls back to TCG (pure emulation, slow).
+
+set -e
+
+usage() {
+    cat <<'EOF'
+用法: qemu-launch [选项]
+
+不加任何参数时会启动内置的 Alpine 演示镜像（开箱即用）。
+
+  --iso FILE        以安装镜像启动（如 deepin/UOS/Alpine ISO）
+  --disk FILE       使用已有磁盘镜像启动
+  --create NAME     在 $HOME/VMs 下创建 NAME.qcow2 并启动（默认 20G）
+  --memory MB       内存大小，默认 4096
+  --cpus N          vCPU 数量，默认 4
+  --vnc [ADDR]      使用 VNC 显示，默认 127.0.0.1:0
+  --nographic       串口控制台模式（无图形界面）
+  --uefi            使用 UEFI（OVMF）固件启动
+  -h, --help        显示本帮助
+
+环境变量:
+  QEMU_VM_HOME      虚拟机镜像存放目录，默认 $HOME/VMs
+  QEMU_ISO          等价于 --iso
+  QEMU_DISK         等价于 --disk
+  QEMU_CREATE       等价于 --create
+  QEMU_MEMORY       等价于 --memory
+  QEMU_CPUS         等价于 --cpus
+  QEMU_DISPLAY      等价于 --vnc/--nographic，取 gtk|vnc|nographic
+  QEMU_VNC_ADDR     VNC 监听地址，默认 127.0.0.1:0
+  QEMU_UEFI         设为 1 等价于 --uefi
+  QEMU_EXTRA_ARGS   追加给 qemu 的参数
+EOF
+}
+
+# 通过 PATH 调用时 $0 只有命令名，需要自己找回真实路径
+self="$0"
+case "$self" in
+    */*) ;;
+    *) self=$(command -v -- "$self" 2>/dev/null || printf '%s' "$0") ;;
+esac
+self=$(readlink -f -- "$self" 2>/dev/null || printf '%s' "$self")
+APP_ROOT=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
+export LD_LIBRARY_PATH="${APP_ROOT}/lib/x86_64-linux-gnu:${APP_ROOT}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+# 模块目录只在打包时带上 qemu 模块的情况下才设置，否则 qemu 会报 module not found
+if [ -d "${APP_ROOT}/lib/x86_64-linux-gnu/qemu" ]; then
+    export QEMU_MODULE_DIR="${APP_ROOT}/lib/x86_64-linux-gnu/qemu"
+fi
+
+QEMU="${APP_ROOT}/bin/qemu-system-x86_64"
+QEMU_IMG="${APP_ROOT}/bin/qemu-img"
+DATA_DIR="${APP_ROOT}/share/qemu"
+
+VM_HOME="${QEMU_VM_HOME:-${HOME}/VMs}"
+MEMORY="${QEMU_MEMORY:-4096}"
+CPUS="${QEMU_CPUS:-4}"
+ISO="${QEMU_ISO:-}"
+DISK="${QEMU_DISK:-}"
+CREATE="${QEMU_CREATE:-}"
+DISPLAY_MODE="${QEMU_DISPLAY:-}"
+VNC_ADDR="${QEMU_VNC_ADDR:-127.0.0.1:0}"
+UEFI="${QEMU_UEFI:-0}"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --iso)
+            ISO="$2"
+            shift 2
+            ;;
+        --disk)
+            DISK="$2"
+            shift 2
+            ;;
+        --create)
+            CREATE="$2"
+            shift 2
+            ;;
+        --memory)
+            MEMORY="$2"
+            shift 2
+            ;;
+        --cpus)
+            CPUS="$2"
+            shift 2
+            ;;
+        --vnc)
+            DISPLAY_MODE="vnc"
+            case "${2:-}" in
+                "" | -*)
+                    ;;
+                *)
+                    VNC_ADDR="$2"
+                    shift
+                    ;;
+            esac
+            shift
+            ;;
+        --nographic)
+            DISPLAY_MODE="nographic"
+            shift
+            ;;
+        --uefi)
+            UEFI=1
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "未知参数: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+DEMO_ISO="${APP_ROOT}/share/iso/alpine-virt.iso"
+if [ -z "$ISO" ] && [ -z "$DISK" ] && [ -z "$CREATE" ]; then
+    if [ -r "$DEMO_ISO" ]; then
+        ISO="$DEMO_ISO"
+        echo "未指定镜像，使用内置 Alpine 演示镜像（root 免密码登录）" >&2
+    else
+        usage >&2
+        exit 2
+    fi
+fi
+
+mkdir -p "$VM_HOME"
+
+if [ -n "$CREATE" ]; then
+    DISK="${VM_HOME}/${CREATE}.qcow2"
+    if [ ! -f "$DISK" ]; then
+        echo "创建磁盘镜像 $DISK (20G, qcow2)"
+        "$QEMU_IMG" create -f qcow2 "$DISK" 20G
+    fi
+fi
+
+for f in "$ISO" "$DISK"; do
+    if [ -n "$f" ] && [ ! -r "$f" ]; then
+        echo "无法读取镜像文件: $f" >&2
+        exit 1
+    fi
+done
+
+ACCEL_ARGS="-accel tcg"
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    ACCEL_ARGS="-accel kvm -cpu host"
+else
+    echo "警告: 沙箱内没有可用的 /dev/kvm，回退到 TCG 软件模拟（非常慢）。" >&2
+    echo "      请用 'll-cli run --device-mode passthru org.example.qemu' 启动。" >&2
+fi
+
+if [ -z "$DISPLAY_MODE" ]; then
+    if [ -n "$WAYLAND_DISPLAY" ] || [ -n "$DISPLAY" ]; then
+        # 只有带了 ui-gtk 模块才用 GTK 窗口，否则退回 VNC
+        if [ -f "${APP_ROOT}/lib/x86_64-linux-gnu/qemu/ui-gtk.so" ]; then
+            DISPLAY_MODE="gtk"
+        else
+            DISPLAY_MODE="vnc"
+        fi
+    else
+        DISPLAY_MODE="nographic"
+    fi
+fi
+
+case "$DISPLAY_MODE" in
+    gtk) DISPLAY_ARGS="-display gtk,gl=off" ;;
+    vnc) DISPLAY_ARGS="-display none -vnc ${VNC_ADDR}" ;;
+    *) DISPLAY_ARGS="-nographic" ;;
+esac
+
+set -- \
+    -L "$DATA_DIR" \
+    -M q35 \
+    $ACCEL_ARGS \
+    -smp "$CPUS" \
+    -m "$MEMORY" \
+    -netdev user,id=net0 \
+    -device virtio-net-pci,netdev=net0 \
+    -device virtio-rng-pci \
+    -usb -device usb-tablet \
+    $DISPLAY_ARGS
+
+if [ "$UEFI" = "1" ]; then
+    CODE="${APP_ROOT}/share/OVMF/OVMF_CODE_4M.fd"
+    VARS="${VM_HOME}/OVMF_VARS_4M.fd"
+    if [ ! -f "$CODE" ]; then
+        echo "UEFI 固件缺失: $CODE" >&2
+        exit 1
+    fi
+    if [ ! -f "$VARS" ]; then
+        cp "${APP_ROOT}/share/OVMF/OVMF_VARS_4M.fd" "$VARS"
+    fi
+    set -- "$@" \
+        -drive "if=pflash,format=raw,readonly=on,file=${CODE}" \
+        -drive "if=pflash,format=raw,file=${VARS}"
+fi
+
+if [ -n "$ISO" ]; then
+    set -- "$@" -cdrom "$ISO" -boot d
+fi
+
+if [ -n "$DISK" ]; then
+    set -- "$@" -drive "file=${DISK},if=virtio,format=qcow2,cache=unsafe"
+fi
+
+# 不打包 qemu 的 audio 模块，显式关掉音频后端，避免 "module audio-* not found" 噪声
+case "${QEMU_EXTRA_ARGS:-}" in
+    *-audiodev*) ;;
+    *) set -- "$@" -audiodev none,id=silent ;;
+esac
+
+# shellcheck disable=SC2086
+exec "$QEMU" "$@" $QEMU_EXTRA_ARGS
