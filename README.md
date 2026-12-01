@@ -27,7 +27,7 @@ BIOS/keymaps/ipxe/OVMF 数据 + `ui-gtk.so`/`ui-opengl.so` 显示模块 + 内置
 cd ~/Src/linglong-qemu
 ll-builder build                  # 首次会从 sources 下载 ISO（约 65MB）
 ll-builder export --layer
-ll-cli install ./org.example.qemu_8.2.2.0_x86_64_binary.layer
+ll-cli install ./cn.org.linyaps.qemu_8.2.2.0_x86_64_binary.layer
 ```
 
 构建全程普通用户权限；`ll-cli install` 走系统仓库，会弹一次 polkit 授权。
@@ -36,17 +36,17 @@ ll-cli install ./org.example.qemu_8.2.2.0_x86_64_binary.layer
 
 ```bash
 # 开箱即用：内置 Alpine，图形窗口（有 X/Wayland 时自动用 GTK）
-ll-cli run --device-mode passthru org.example.qemu
+ll-cli run --device-mode passthru cn.org.linyaps.qemu
 
 # 同上但走串口控制台（root 免密码，适合脚本/演示录屏）
-ll-cli run --device-mode passthru --env QEMU_DISPLAY=nographic org.example.qemu
+ll-cli run --device-mode passthru --env QEMU_DISPLAY=nographic cn.org.linyaps.qemu
 
 # 自己的 ISO / 磁盘
-ll-cli run --device-mode passthru --env QEMU_ISO=$HOME/x.iso org.example.qemu
-ll-cli run --device-mode passthru --env QEMU_CREATE=win11 --env QEMU_MEMORY=8192 org.example.qemu
+ll-cli run --device-mode passthru --env QEMU_ISO=$HOME/x.iso cn.org.linyaps.qemu
+ll-cli run --device-mode passthru --env QEMU_CREATE=win11 --env QEMU_MEMORY=8192 cn.org.linyaps.qemu
 
 # VNC
-ll-cli run --device-mode passthru --env QEMU_DISPLAY=vnc --env QEMU_VNC_ADDR=127.0.0.1:1 org.example.qemu
+ll-cli run --device-mode passthru --env QEMU_DISPLAY=vnc --env QEMU_VNC_ADDR=127.0.0.1:1 cn.org.linyaps.qemu
 ```
 
 启动器参数：`--iso`、`--disk`、`--create NAME`、`--memory MB`、`--cpus N`、`--vnc [ADDR]`、
@@ -86,7 +86,7 @@ ll-cli run --device-mode passthru --env QEMU_DISPLAY=vnc --env QEMU_VNC_ADDR=127
 ## 实测结果
 
 ```console
-$ ll-cli run --device-mode passthru --env QEMU_DISPLAY=nographic org.example.qemu
+$ ll-cli run --device-mode passthru --env QEMU_DISPLAY=nographic cn.org.linyaps.qemu
 未指定镜像，使用内置 Alpine 演示镜像（root 免密码登录）
 Welcome to Alpine Linux 3.22
 Kernel 6.12.115-0-virt on x86_64 (/dev/ttyS0)

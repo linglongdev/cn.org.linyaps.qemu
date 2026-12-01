@@ -3,7 +3,7 @@
 # QEMU launcher that runs a virtual machine inside the Linglong sandbox.
 #
 # The sandbox only exposes /dev/kvm when the runtime enables device passthru:
-#     ll-cli run --device-mode passthru org.example.qemu
+#     ll-cli run --device-mode passthru cn.org.linyaps.qemu
 # or a runtime config containing {"device_mode": ["passthru"]}.
 # Without it this script falls back to TCG (pure emulation, slow).
 
@@ -154,7 +154,7 @@ if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
     ACCEL_ARGS="-accel kvm -cpu host"
 else
     echo "警告: 沙箱内没有可用的 /dev/kvm，回退到 TCG 软件模拟（非常慢）。" >&2
-    echo "      请用 'll-cli run --device-mode passthru org.example.qemu' 启动。" >&2
+    echo "      请用 'll-cli run --device-mode passthru cn.org.linyaps.qemu' 启动。" >&2
 fi
 
 if [ -z "$DISPLAY_MODE" ]; then
